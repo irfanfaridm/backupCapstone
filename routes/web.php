@@ -12,7 +12,13 @@ Route::middleware('guest')->group(function () {
 });
 
 Route::middleware(['auth'])->group(function () {
-    Route::get('/dashboard', function () { return ['ok' => true]; });
+    Route::get('/dashboard', function () {
+        $user = auth()->user();
+        if ($user && $user->role === 'admin') {
+            return redirect()->route('admin.dashboard');
+        }
+        return ['ok' => true];
+    });
 
     Route::middleware('role:admin')->group(function () {
         Route::get('/admin', [\App\Http\Controllers\Admin\DashboardController::class, 'index'])->name('admin.dashboard');
@@ -23,10 +29,14 @@ Route::middleware(['auth'])->group(function () {
         Route::resource('/admin/courses', \App\Http\Controllers\Admin\CourseController::class)->names('admin.courses');
         Route::resource('/admin/rooms', \App\Http\Controllers\Admin\RoomController::class)->names('admin.rooms');
         Route::resource('/admin/classes', \App\Http\Controllers\Admin\ClassController::class)->names('admin.classes');
+        Route::resource('/admin/teaching-assignments', \App\Http\Controllers\Admin\TeachingAssignmentController::class)->names('admin.teaching-assignments');
+        Route::post('/admin/teaching-assignments/generate', [\App\Http\Controllers\Admin\TeachingAssignmentController::class, 'generateFromLecturers'])->name('admin.teaching-assignments.generate');
+        Route::view('/admin/rules', 'admin.rules')->name('admin.rules');
 
         // Scheduling
         Route::get('/admin/schedule', [\App\Http\Controllers\Admin\ScheduleController::class,'index'])->name('admin.schedule.index');
         Route::post('/admin/schedule/generate', [\App\Http\Controllers\Admin\ScheduleController::class,'generate'])->name('admin.schedule.generate');
+        Route::post('/admin/schedule/prepare', [\App\Http\Controllers\Admin\ScheduleController::class,'prepareData'])->name('admin.schedule.prepare');
         Route::delete('/admin/schedule/{schedule}', [\App\Http\Controllers\Admin\ScheduleController::class,'destroy'])->name('admin.schedule.destroy');
     });
 

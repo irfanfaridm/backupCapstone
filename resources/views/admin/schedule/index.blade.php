@@ -1,38 +1,150 @@
 @extends('layouts.admin')
 @section('title','Generate Jadwal')
 @section('content')
+    @php
+        $lecturerCount = \App\Models\Models\Lecturer::whereHas('courses')->count();
+        $courseClassCount = \App\Models\Models\CourseClass::count();
+    @endphp
+    
+    @if($lecturerCount == 0)
+        <div class="card" style="margin-bottom:16px; background:rgba(251,191,36,.1); border:1px solid rgba(251,191,36,.3);">
+            <div style="display:flex; align-items:center; gap:12px;">
+                <div style="font-size:20px;">⚠️</div>
+                <div>
+                    <div style="font-weight:600; margin-bottom:4px;">Belum ada Dosen dengan Mata Kuliah</div>
+                    <div class="muted">Pastikan dosen sudah memiliki mata kuliah yang diampu di data dosen. Sistem akan otomatis generate jadwal dari kombinasi dosen + kelas mata kuliah.</div>
+                    <a href="{{ route('admin.lecturers.index') }}" class="btn" style="margin-top:12px;">Kelola Dosen</a>
+                </div>
+            </div>
+        </div>
+    @endif
+    
+    @if(isset($teachingAssignments) && $teachingAssignments->count() < 5)
+        <div class="card" style="margin-bottom:16px; background:rgba(251,191,36,.1); border:1px solid rgba(251,191,36,.3);">
+            <div style="display:flex; align-items:center; gap:12px;">
+                <div style="font-size:20px;">⚠️</div>
+                <div style="flex:1;">
+                    <div style="font-weight:600; margin-bottom:4px;">Hanya {{ $teachingAssignments->count() }} TeachingAssignment yang ditemukan!</div>
+                    <div class="muted" style="margin-bottom:12px;">
+                        Sistem membutuhkan TeachingAssignment untuk membuat jadwal. Saat ini hanya ada {{ $teachingAssignments->count() }} TeachingAssignment untuk semester ganjil.
+                        @if($studentClassesLevel1 > 0)
+                            <br><br><strong>Quick Fix:</strong> Klik tombol di bawah untuk otomatis membuat CourseClass dan TeachingAssignment untuk semua kelas tingkat 1.
+                        @endif
+                    </div>
+                    @if($studentClassesLevel1 > 0)
+                        <form method="POST" action="{{ route('admin.schedule.prepare') }}" style="display:inline-block;">
+                            @csrf
+                            <input type="hidden" name="level" value="1">
+                            <input type="hidden" name="semester_type" value="ganjil">
+                            <button type="submit" class="btn" style="background:rgba(59,130,246,1);">
+                                🚀 Quick Prepare: Buat untuk Semua Kelas Tingkat 1 (Ganjil)
+                            </button>
+                        </form>
+                        <form method="POST" action="{{ route('admin.schedule.prepare') }}" style="display:inline-block; margin-left:8px;">
+                            @csrf
+                            <input type="hidden" name="level" value="1">
+                            <input type="hidden" name="semester_type" value="genap">
+                            <button type="submit" class="btn secondary">
+                                Buat untuk Semester Genap
+                            </button>
+                        </form>
+                    @endif
+                    <div style="margin-top:8px;">
+                        <a href="{{ route('admin.teaching-assignments.index') }}" class="muted" style="text-decoration:underline;">Atau kelola TeachingAssignment manual →</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    @endif
+    
     <div class="toolbar">
         <div>
             <div class="title">Generate Jadwal</div>
-            <div class="muted">Susun jadwal otomatis berdasarkan constraint dasar.</div>
+            <div class="muted">Susun jadwal otomatis berdasarkan constraint dasar. Sistem akan menggunakan data dosen dan mata kuliah yang sudah diinput.</div>
         </div>
-        <form method="POST" action="{{ route('admin.schedule.generate') }}" style="display: flex; gap: 10px; align-items: center;">@csrf
+        <form method="POST" action="{{ route('admin.schedule.generate') }}" id="generateForm" style="display: flex; gap: 10px; align-items: center;" onsubmit="this.querySelector('button[type=submit]').disabled=true; this.querySelector('button[type=submit]').innerHTML='Generating...';">
+            @csrf
             <select name="semester_type" class="input" style="width: auto; min-width: 150px;" required>
                 <option value="">Pilih Semester</option>
                 <option value="ganjil" {{ old('semester_type') == 'ganjil' ? 'selected' : '' }}>Semester Ganjil (1,3,5,7)</option>
                 <option value="genap" {{ old('semester_type') == 'genap' ? 'selected' : '' }}>Semester Genap (2,4,6,8)</option>
             </select>
-            <button class="btn" type="submit">Generate Jadwal</button>
+            <button class="btn" type="submit" id="generateBtn">Generate Jadwal</button>
         </form>
     </div>
     @if(session('result'))
         @php($r = session('result'))
-        <div class="card" style="margin-top:12px;">
+        <div class="card" style="margin-top:12px; background:rgba(34,197,94,.1); border:1px solid rgba(34,197,94,.3);">
             @if($r['ok'])
-                <div>Berhasil membuat jadwal ({{ count($r['placements']) }} penempatan).</div>
+                <div style="font-weight:600; margin-bottom:8px;">✅ Berhasil membuat jadwal ({{ $r['placed'] ?? count($r['placements']) }} penempatan).</div>
                 @if(isset($r['semester_type']))
-                    <div class="muted">Semester: {{ $r['semester_type'] === 'ganjil' ? 'Ganjil (1,3,5,7)' : 'Genap (2,4,6,8)' }}</div>
+                    <div class="muted" style="margin-bottom:8px;">Semester: {{ $r['semester_type'] === 'ganjil' ? 'Ganjil (1,3,5,7)' : 'Genap (2,4,6,8)' }}</div>
+                @endif
+                @if(isset($r['total_assignments']))
+                    <div class="muted" style="margin-bottom:8px;">
+                        Total TeachingAssignment: <strong>{{ $r['total_assignments'] }}</strong> | 
+                        Berhasil ditempatkan: <strong style="color:rgba(34,197,94,1);">{{ $r['placed'] }}</strong> | 
+                        Gagal ditempatkan: <strong style="color:rgba(239,68,68,1);">{{ $r['failed'] ?? 0 }}</strong>
+                    </div>
+                    @if($r['total_assignments'] > 0 && $r['placed'] < $r['total_assignments'])
+                        <div style="margin-top:8px; padding:12px; background:rgba(251,191,36,.1); border-radius:4px; border-left:3px solid rgba(251,191,36,1);">
+                            <div style="font-weight:600; margin-bottom:4px;">⚠️ Hanya {{ $r['placed'] }} dari {{ $r['total_assignments'] }} TeachingAssignment yang berhasil ditempatkan!</div>
+                            <div style="font-size:13px;">
+                                <strong>Kemungkinan penyebab:</strong>
+                                <ul style="margin:4px 0; padding-left:20px;">
+                                    <li>Constraint terlalu ketat (dosen, kelas, gedung, waktu)</li>
+                                    <li>Tidak cukup ruangan/timeslot yang tersedia</li>
+                                    <li>Banyak konflik waktu yang tidak bisa diselesaikan</li>
+                                </ul>
+                                <strong>Solusi:</strong> Cek apakah ada cukup ruangan dan timeslot. Jika perlu, relaksasi constraint atau tambah ruangan/timeslot.
+                            </div>
+                        </div>
+                    @endif
+                @endif
+                @if(isset($r['failed_details']) && count($r['failed_details']) > 0)
+                    <details style="margin-top:8px;">
+                        <summary style="cursor:pointer; color:rgba(251,191,36,1); font-weight:600;">⚠️ Lihat detail yang gagal ({{ count($r['failed_details']) }})</summary>
+                        <div style="margin-top:8px; padding:12px; background:rgba(0,0,0,.3); border-radius:8px; max-height:200px; overflow-y:auto;">
+                            @foreach($r['failed_details'] as $fail)
+                                <div style="font-size:13px; margin:6px 0; padding:6px; background:rgba(239,68,68,.1); border-radius:4px;">
+                                    • <strong>{{ $fail['lecturer'] }}</strong> - {{ $fail['course'] }} 
+                                    @if(isset($fail['course_class'])) ({{ $fail['course_class'] }}) @endif
+                                </div>
+                            @endforeach
+                        </div>
+                    </details>
                 @endif
             @else
-                <div>Gagal menempatkan sebagian penugasan. ID gagal: {{ $r['failed_assignment_id'] ?? '-' }}</div>
+                <div style="font-weight:600; margin-bottom:8px;">❌ Gagal menempatkan sebagian penugasan.</div>
+                <div class="muted">ID gagal: {{ $r['failed_assignment_id'] ?? '-' }}</div>
                 <div class="muted">Sebagian jadwal tetap disimpan.</div>
             @endif
         </div>
     @endif
-    @if(session('success'))<div class="muted" style="margin-top:12px;">{{ session('success') }}</div>@endif
+    @if(session('success'))
+        <div class="card" style="margin-top:12px; background:rgba(34,197,94,.1); border:1px solid rgba(34,197,94,.3);">
+            <div style="font-weight:600;">✅ {{ session('success') }}</div>
+        </div>
+    @endif
+    @if(session('error'))
+        <div class="card" style="margin-top:12px; background:rgba(239,68,68,.1); border:1px solid rgba(239,68,68,.3);">
+            <div style="font-weight:600; color:rgba(239,68,68,1);">❌ {{ session('error') }}</div>
+        </div>
+    @endif
+    
+    @if($errors->any())
+        <div class="card" style="margin-top:12px; background:rgba(239,68,68,.1); border:1px solid rgba(239,68,68,.3);">
+            <div style="font-weight:600; color:rgba(239,68,68,1); margin-bottom:8px;">❌ Error Validasi:</div>
+            <ul style="margin:0; padding-left:20px;">
+                @foreach($errors->all() as $error)
+                    <li>{{ $error }}</li>
+                @endforeach
+            </ul>
+        </div>
+    @endif
 
     @php(
-        $items = \App\Models\Models\Schedule::with(['assignment.lecturer','assignment.courseClass.course','assignment.courseClass.studentClass','room.building','timeslot'])
+        $items = \App\Models\Models\Schedule::with(['lecturer','courseClass.course','courseClass.studentClass','room.building','timeslot'])
             ->orderByDesc('id')->limit(100)->get()
     )
     <div class="card" style="margin-top:12px;">
@@ -54,9 +166,9 @@
                 <tr>
                     <td>{{ $it->timeslot?->day }}</td>
                     <td>{{ $it->timeslot?->start_time }} - {{ $it->timeslot?->end_time }}</td>
-                    <td>{{ $it->assignment?->lecturer?->name }}</td>
-                    <td>{{ $it->assignment?->courseClass?->course?->name }}</td>
-                    <td>{{ $it->assignment?->courseClass?->studentClass?->name ?? '-' }}</td>
+                    <td>{{ $it->lecturer?->name ?? $it->assignment?->lecturer?->name }}</td>
+                    <td>{{ $it->courseClass?->course?->name ?? $it->assignment?->courseClass?->course?->name }}</td>
+                    <td>{{ $it->courseClass?->studentClass?->name ?? $it->assignment?->courseClass?->studentClass?->name ?? '-' }}</td>
                     <td>{{ $it->room?->building?->code }}-{{ $it->room?->code }}</td>
                     <td>
                         <form method="POST" action="{{ route('admin.schedule.destroy', $it) }}" style="display:inline">

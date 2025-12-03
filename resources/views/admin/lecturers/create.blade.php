@@ -4,8 +4,8 @@
     <div class="title">Tambah Dosen</div>
     <form class="form" method="POST" action="{{ route('admin.lecturers.store') }}">@csrf
         <div class="field">
-            <label class="label">NIDN</label>
-            <input class="input" name="nidn" value="{{ old('nidn') }}" required>
+            <label class="label">Kode Dosen</label>
+            <input class="input" name="kode_dosen" value="{{ old('kode_dosen') }}" required>
         </div>
         <div class="field">
             <label class="label">Mata Kuliah Diampu</label>
@@ -25,8 +25,8 @@
             <select class="select" name="type" required>
                 <option value="">- Pilih -</option>
                 <option value="struktural">Struktural</option>
-                <option value="biasa">Biasa</option>
-                <option value="tidak_tetap">Tidak Tetap</option>
+                <option value="biasa">Tetap</option>
+                <option value="tidak_tetap">Luar Biasa</option>
             </select>
         </div>
         <div class="field">

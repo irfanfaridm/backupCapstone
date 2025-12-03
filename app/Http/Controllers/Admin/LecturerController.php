@@ -23,7 +23,7 @@ class LecturerController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'nidn' => ['required','string','max:50','unique:lecturers,nidn'],
+            'kode_dosen' => ['required','string','max:50','unique:lecturers,kode_dosen'],
             'name' => ['required','string','max:150'],
             'type' => ['required','in:struktural,biasa,tidak_tetap'],
             'max_sks' => ['nullable','integer','min:1'],
@@ -41,14 +41,14 @@ class LecturerController extends Controller
     public function edit(Lecturer $lecturer)
     {
         $courses = \App\Models\Models\Course::orderBy('name')->get();
-        $selected = $lecturer->courses()->pluck('id')->all();
+        $selected = $lecturer->courses()->pluck('courses.id')->all();
         return view('admin.lecturers.edit', compact('lecturer','courses','selected'));
     }
 
     public function update(Request $request, Lecturer $lecturer)
     {
         $validated = $request->validate([
-            'nidn' => ['required','string','max:50','unique:lecturers,nidn,'.$lecturer->id],
+            'kode_dosen' => ['required','string','max:50','unique:lecturers,kode_dosen,'.$lecturer->id],
             'name' => ['required','string','max:150'],
             'type' => ['required','in:struktural,biasa,tidak_tetap'],
             'max_sks' => ['nullable','integer','min:1'],

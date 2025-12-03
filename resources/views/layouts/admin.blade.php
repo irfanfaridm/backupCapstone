@@ -35,12 +35,13 @@
 </head>
 <body>
 	<nav class="nav">
-		<a class="brand" href="{{ route('admin.dashboard') }}">JP Admin</a>
+		<a class="brand" href="{{ route('admin.dashboard') }}">Dashboard Admin</a>
 		<a href="{{ route('admin.dashboard') }}" class="@if(request()->routeIs('admin.dashboard')) active @endif">Dashboard</a>
 		<a href="{{ route('admin.lecturers.index') }}" class="@if(request()->is('admin/lecturers*')) active @endif">Dosen</a>
 		<a href="{{ route('admin.courses.index') }}" class="@if(request()->is('admin/courses*')) active @endif">Mata Kuliah</a>
 		<a href="{{ route('admin.classes.index') }}" class="@if(request()->is('admin/classes*')) active @endif">Kelas</a>
 		<a href="{{ route('admin.rooms.index') }}" class="@if(request()->is('admin/rooms*')) active @endif">Ruangan</a>
+		<a href="{{ route('admin.rules') }}" class="@if(request()->routeIs('admin.rules')) active @endif">Aturan</a>
 		<div class="spacer"></div>
 		<form method="POST" action="{{ route('logout') }}">@csrf
 			<button type="submit">Logout</button>

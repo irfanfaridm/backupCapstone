@@ -10,13 +10,13 @@
     </div>
     @if(session('success'))<div class="muted">{{ session('success') }}</div>@endif
     <table class="table">
-        <thead><tr><th>NIDN</th><th>Nama</th><th>Jenis</th><th>Mata Kuliah</th><th>Max SKS</th><th>Max/Hari</th><th style="width:200px">Aksi</th></tr></thead>
+        <thead><tr><th>Kode Dosen</th><th>Nama</th><th>Jenis</th><th>Mata Kuliah</th><th>Max SKS</th><th>Max/Hari</th><th style="width:200px">Aksi</th></tr></thead>
         <tbody>
         @forelse($lecturers as $l)
             <tr>
-                <td>{{ $l->nidn }}</td>
+                <td>{{ $l->kode_dosen }}</td>
                 <td>{{ $l->name }}</td>
-                <td>{{ $l->type }}</td>
+                <td>{{ $l->type_label }}</td>
                 <td>
                     @if($l->courses->isEmpty())
                         <span class="muted">-</span>

@@ -10,7 +10,7 @@
     </div>
     @if(session('success'))<div class="muted">{{ session('success') }}</div>@endif
     <table class="table">
-        <thead><tr><th>Kode</th><th>Nama</th><th>SKS</th><th>Semester</th><th style="width:200px">Aksi</th></tr></thead>
+        <thead><tr><th>Kode</th><th>Nama</th><th>SKS</th><th>Semester</th><th>KOOR</th><th style="width:200px">Aksi</th></tr></thead>
         <tbody>
         @forelse($courses as $c)
             <tr>
@@ -19,12 +19,19 @@
                 <td>{{ $c->sks }}</td>
                 <td>{{ $c->semester }}</td>
                 <td>
+                    @if($c->koordinator)
+                        <span class="muted">{{ $c->koordinator->kode_dosen }}</span> - {{ $c->koordinator->name }}
+                    @else
+                        <span class="muted">-</span>
+                    @endif
+                </td>
+                <td>
                     <a class="btn secondary" href="{{ route('admin.courses.edit',$c) }}">Edit</a>
                     <form method="POST" action="{{ route('admin.courses.destroy',$c) }}" style="display:inline">@csrf @method('DELETE')<button class="btn secondary" onclick="return confirm('Hapus?')">Hapus</button></form>
                 </td>
             </tr>
         @empty
-            <tr><td colspan="5">Belum ada data.</td></tr>
+            <tr><td colspan="6">Belum ada data.</td></tr>
         @endforelse
         </tbody>
     </table>

@@ -4,8 +4,8 @@
     <div class="title">Edit Dosen</div>
     <form class="form" method="POST" action="{{ route('admin.lecturers.update',$lecturer) }}">@csrf @method('PUT')
         <div class="field">
-            <label class="label">NIDN</label>
-            <input class="input" name="nidn" value="{{ old('nidn',$lecturer->nidn) }}" required>
+            <label class="label">Kode Dosen</label>
+            <input class="input" name="kode_dosen" value="{{ old('kode_dosen',$lecturer->kode_dosen) }}" required>
         </div>
         <div class="field">
             <label class="label">Mata Kuliah Diampu</label>
@@ -24,8 +24,8 @@
             <label class="label">Jenis Dosen</label>
             <select class="select" name="type" required>
                 <option value="struktural" @selected(old('type',$lecturer->type)=='struktural')>Struktural</option>
-                <option value="biasa" @selected(old('type',$lecturer->type)=='biasa')>Biasa</option>
-                <option value="tidak_tetap" @selected(old('type',$lecturer->type)=='tidak_tetap')>Tidak Tetap</option>
+                <option value="biasa" @selected(old('type',$lecturer->type)=='biasa')>Tetap</option>
+                <option value="tidak_tetap" @selected(old('type',$lecturer->type)=='tidak_tetap')>Luar Biasa</option>
             </select>
         </div>
         <div class="field">

@@ -10,13 +10,14 @@ class CourseController extends Controller
 {
     public function index()
     {
-        $courses = Course::orderBy('name')->paginate(10);
+        $courses = Course::with('koordinator')->orderBy('name')->paginate(10);
         return view('admin.courses.index', compact('courses'));
     }
 
     public function create()
     {
-        return view('admin.courses.create');
+        $lecturers = \App\Models\Models\Lecturer::orderBy('name')->get();
+        return view('admin.courses.create', compact('lecturers'));
     }
 
     public function store(Request $request)
@@ -26,6 +27,7 @@ class CourseController extends Controller
             'name' => ['required','string','max:150'],
             'sks' => ['required','integer','min:1','max:6'],
             'semester' => ['required','integer','min:1','max:8'],
+            'koordinator_id' => ['nullable','exists:lecturers,id'],
         ]);
 
         Course::create($validated);
@@ -34,7 +36,8 @@ class CourseController extends Controller
 
     public function edit(Course $course)
     {
-        return view('admin.courses.edit', compact('course'));
+        $lecturers = \App\Models\Models\Lecturer::orderBy('name')->get();
+        return view('admin.courses.edit', compact('course', 'lecturers'));
     }
 
     public function update(Request $request, Course $course)
@@ -44,6 +47,7 @@ class CourseController extends Controller
             'name' => ['required','string','max:150'],
             'sks' => ['required','integer','min:1','max:6'],
             'semester' => ['required','integer','min:1','max:8'],
+            'koordinator_id' => ['nullable','exists:lecturers,id'],
         ]);
 
         $course->update($validated);
