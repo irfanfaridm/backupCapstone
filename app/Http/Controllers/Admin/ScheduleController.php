@@ -10,15 +10,39 @@ use Illuminate\Http\Request;
 
 class ScheduleController extends Controller
 {
+    /**
+     * Helper untuk mendapatkan max SKS dosen
+     */
+    private function getMaxSksForLecturer($lecturer): int
+    {
+        if ($lecturer->type === 'struktural') {
+            $name = strtolower($lecturer->name);
+            if (str_contains($name, 'dekan')) {
+                return 6;
+            }
+            if (str_contains($name, 'wadek') || str_contains($name, 'wakil dekan')) {
+                return 6;
+            }
+            return 9; // Kaprodi, Sekprodi, KaUR
+        }
+        
+        if ($lecturer->type === 'tidak_tetap') {
+            return 18;
+        }
+        
+        return $lecturer->max_sks ?: 12; // Tetap
+    }
+    
     public function index()
     {
-        // Ambil data untuk diagnostic
+        // Ambil data untuk diagnostic (limit untuk performa)
         $teachingAssignments = \App\Models\Models\TeachingAssignment::with([
-            'courseClass.course',
-            'courseClass.studentClass'
+            'courseClass:id,course_id,class_id,class_code',
+            'courseClass.course:id,name,code,semester',
+            'courseClass.studentClass:id,name,level'
         ])->whereHas('courseClass.course', function($q) {
             $q->whereIn('semester', [1, 3, 5, 7]); // semester ganjil
-        })->get();
+        })->limit(100)->get(); // Limit untuk performa
         
         $courseClassesCount = \App\Models\Models\CourseClass::whereHas('course', function($q) {
             $q->whereIn('semester', [1, 3, 5, 7]);
@@ -26,7 +50,65 @@ class ScheduleController extends Controller
         
         $studentClassesLevel1 = \App\Models\Models\StudentClass::where('level', 1)->count();
         
-        return view('admin.schedule.index', compact('teachingAssignments', 'courseClassesCount', 'studentClassesLevel1'));
+        // Cek apakah ada timeslot
+        $timeslotsCount = \App\Models\Models\Timeslot::count();
+        
+        return view('admin.schedule.index', compact('teachingAssignments', 'courseClassesCount', 'studentClassesLevel1', 'timeslotsCount'));
+    }
+    
+    public function createTimeslots()
+    {
+        $created = 0;
+        
+        // Timeslot default: Mon-Fri, 5 slots/day
+        $days = ['Mon','Tue','Wed','Thu','Fri'];
+        $blocks = [
+            ['08:00','09:40'],
+            ['10:00','11:40'],
+            ['13:00','14:40'], // Setelah jam istirahat
+            ['15:00','16:40'],
+            ['17:00','18:40'],
+        ];
+        
+        foreach ($days as $day) {
+            foreach ($blocks as $block) {
+                $timeslot = \App\Models\Models\Timeslot::firstOrCreate(
+                    [
+                        'day' => $day,
+                        'start_time' => $block[0],
+                        'end_time' => $block[1],
+                    ]
+                );
+                
+                if ($timeslot->wasRecentlyCreated) {
+                    $created++;
+                }
+            }
+        }
+        
+        // Tambahkan juga Sabtu untuk dosen luar biasa (opsional)
+        $saturdayBlocks = [
+            ['08:00','09:40'],
+            ['10:00','11:40'],
+            ['13:00','14:40'],
+        ];
+        
+        foreach ($saturdayBlocks as $block) {
+            $timeslot = \App\Models\Models\Timeslot::firstOrCreate(
+                [
+                    'day' => 'Sat',
+                    'start_time' => $block[0],
+                    'end_time' => $block[1],
+                ]
+            );
+            
+            if ($timeslot->wasRecentlyCreated) {
+                $created++;
+            }
+        }
+        
+        return redirect()->route('admin.schedule.index')
+            ->with('success', "Berhasil membuat {$created} timeslot baru. Total timeslot sekarang: " . \App\Models\Models\Timeslot::count());
     }
     
     public function prepareData(Request $request)
@@ -51,6 +133,28 @@ class ScheduleController extends Controller
         $createdCC = 0;
         $createdTA = 0;
         
+        // Hitung beban mengajar per dosen untuk distribusi yang lebih baik
+        $lecturerLoads = [];
+        $lecturers = \App\Models\Models\Lecturer::all();
+        foreach ($lecturers as $lecturer) {
+            $lecturerLoads[$lecturer->id] = [
+                'lecturer' => $lecturer,
+                'current_assignments' => \App\Models\Models\TeachingAssignment::where('lecturer_id', $lecturer->id)->count(),
+                'max_sks' => $this->getMaxSksForLecturer($lecturer),
+                'current_sks' => 0, // Akan dihitung dari assignment yang sudah ada
+            ];
+            
+            // Hitung SKS yang sudah ada
+            $existingAssignments = \App\Models\Models\TeachingAssignment::where('lecturer_id', $lecturer->id)
+                ->with('courseClass.course')
+                ->get();
+            foreach ($existingAssignments as $ta) {
+                if ($ta->courseClass && $ta->courseClass->course) {
+                    $lecturerLoads[$lecturer->id]['current_sks'] += $ta->courseClass->course->sks ?? 0;
+                }
+            }
+        }
+        
         // Buat CourseClass untuk setiap kombinasi
         foreach ($courses as $course) {
             foreach ($classes as $class) {
@@ -68,13 +172,36 @@ class ScheduleController extends Controller
                     $createdCC++;
                 }
                 
-                // Buat TeachingAssignment otomatis jika belum ada (ambil dosen pertama dari course_lecturer)
+                // Buat TeachingAssignment dengan distribusi beban yang lebih baik
                 $lecturers = $course->lecturers;
                 if ($lecturers->isNotEmpty()) {
-                    $lecturer = $lecturers->first();
+                    // Pilih dosen yang masih bisa mengajar (belum mencapai SKS limit)
+                    $availableLecturers = $lecturers->filter(function($lecturer) use ($lecturerLoads, $course) {
+                        $load = $lecturerLoads[$lecturer->id] ?? null;
+                        if (!$load) return false;
+                        
+                        $courseSks = $course->sks ?? 0;
+                        $currentSks = $load['current_sks'];
+                        $maxSks = $load['max_sks'];
+                        
+                        // Cek apakah masih bisa menambah SKS
+                        return ($currentSks + $courseSks) <= $maxSks;
+                    });
                     
+                    // Jika tidak ada yang available, pilih yang beban paling sedikit
+                    if ($availableLecturers->isEmpty()) {
+                        $availableLecturers = $lecturers;
+                    }
+                    
+                    // Pilih dosen dengan beban paling sedikit
+                    $selectedLecturer = $availableLecturers->sortBy(function($lecturer) use ($lecturerLoads) {
+                        $load = $lecturerLoads[$lecturer->id] ?? ['current_sks' => 999, 'current_assignments' => 999];
+                        return ($load['current_sks'] * 10) + $load['current_assignments']; // Prioritas: SKS lebih penting
+                    })->first();
+                    
+                    if ($selectedLecturer) {
                     $ta = \App\Models\Models\TeachingAssignment::firstOrCreate([
-                        'lecturer_id' => $lecturer->id,
+                            'lecturer_id' => $selectedLecturer->id,
                         'course_class_id' => $courseClass->id,
                     ], [
                         'hours_per_week' => $course->sks,
@@ -82,6 +209,10 @@ class ScheduleController extends Controller
                     
                     if ($ta->wasRecentlyCreated) {
                         $createdTA++;
+                            // Update load untuk dosen ini
+                            $lecturerLoads[$selectedLecturer->id]['current_sks'] += $course->sks ?? 0;
+                            $lecturerLoads[$selectedLecturer->id]['current_assignments']++;
+                        }
                     }
                 }
             }
@@ -129,18 +260,59 @@ class ScheduleController extends Controller
                     \Log::warning('Validator error: ' . $e->getMessage());
                 }
                 
-                $message = "Berhasil membuat jadwal ({$result['placed']} penempatan).";
-                if (isset($result['warning'])) {
-                    $message .= " " . $result['warning'];
-                }
+                // Tentukan jenis pesan berdasarkan jumlah yang berhasil
+                $successRate = $result['placed'] / $result['total_assignments'];
+                
+                if ($successRate >= 0.9) {
+                    // 90%+ berhasil = success
+                    $message = "Berhasil membuat jadwal ({$result['placed']} dari {$result['total_assignments']} penempatan).";
                 if ($result['failed'] > 0) {
                     $message .= " {$result['failed']} penugasan tidak bisa ditempatkan karena constraint.";
                 }
                 return redirect()->route('admin.schedule.index')
                     ->with('result', $result)
                     ->with('success', $message);
+                } elseif ($successRate >= 0.5) {
+                    // 50-90% berhasil = warning (partial success)
+                    $message = "Jadwal dibuat sebagian ({$result['placed']} dari {$result['total_assignments']} penempatan).";
+                    if ($result['failed'] > 0) {
+                        $message .= " {$result['failed']} penugasan tidak bisa ditempatkan karena constraint terlalu ketat atau tidak ada slot yang tersedia.";
+                    }
+                    if (isset($result['warning'])) {
+                        $message .= " " . $result['warning'];
+                    }
+                    return redirect()->route('admin.schedule.index')
+                        ->with('result', $result)
+                        ->with('warning', $message);
+                } else {
+                    // <50% berhasil = error
+                    $message = "Gagal menempatkan sebagian penugasan. Hanya {$result['placed']} dari {$result['total_assignments']} yang berhasil. ";
+                    $message .= "ID gagal: " . ($result['total_assignments'] - $result['placed']) . " - Sebagian jadwal tetap disimpan.";
+                    return redirect()->route('admin.schedule.index')
+                        ->with('result', $result)
+                        ->with('error', $message);
+                }
             } else {
                 $errorMessage = $result['message'] ?? 'Gagal membuat jadwal';
+                
+                // Tambahkan informasi diagnostic jika ada
+                if (isset($result['diagnostic'])) {
+                    $diagnostic = $result['diagnostic'];
+                    if (isset($diagnostic['total_assignments'])) {
+                        $errorMessage .= " (Total assignment: {$diagnostic['total_assignments']})";
+                    }
+                }
+                
+                // Tambahkan info ruangan dan timeslot jika ada
+                if (isset($result['rooms_count']) && isset($result['timeslots_count'])) {
+                    $errorMessage .= " | Ruangan: {$result['rooms_count']}, Timeslot: {$result['timeslots_count']}";
+                }
+                
+                // Jika ada failed assignments, tampilkan info
+                if (isset($result['failed']) && $result['failed'] > 0) {
+                    $errorMessage .= " | {$result['failed']} assignment gagal ditempatkan.";
+                }
+                
                 return redirect()->route('admin.schedule.index')
                     ->with('result', $result)
                     ->with('error', $errorMessage);

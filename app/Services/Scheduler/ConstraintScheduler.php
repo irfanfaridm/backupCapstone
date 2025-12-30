@@ -33,8 +33,10 @@ class ConstraintScheduler
     private $currentSolution = [];
     private $bestSolution = null;
     private $bestScore = PHP_INT_MAX;
-    private $maxBacktracks = 5000;
+    private $maxBacktracks = 1000; // Dikurangi lebih banyak untuk performa lebih cepat
     private $backtrackCount = 0;
+    private $maxExecutionTime = 15; // Maksimal 15 detik (dikurangi dari 30)
+    private $startTime = 0;
 
     // State tracking untuk constraint checking
     private $roomBusy = [];
@@ -51,14 +53,81 @@ class ConstraintScheduler
     public function generate($semesterType = null): array
     {
         $startTime = microtime(true);
+        $this->startTime = $startTime;
         
         // Load data
         $this->loadData($semesterType);
+        
+        // Jika terlalu banyak assignment, langsung gunakan greedy
+        // Untuk dataset kecil-medium, tetap coba backtracking tapi dengan limit ketat
+        if (count($this->assignments) > 30) {
+            \Log::info('Too many assignments, using greedy directly', ['count' => count($this->assignments)]);
+            $solution = $this->greedyGenerateWithRepair();
+            if (empty($solution)) {
+                $executionTime = microtime(true) - $startTime;
+                return [
+                    'ok' => false,
+                    'message' => 'Gagal membuat jadwal. Terlalu banyak assignment untuk dioptimasi.',
+                    'total_assignments' => count($this->assignments),
+                    'placed' => 0,
+                    'failed' => count($this->assignments),
+                    'execution_time' => round($executionTime, 2),
+                ];
+            }
+            
+            // Simpan hasil
+            Schedule::query()->delete();
+            foreach ($solution as $placement) {
+                Schedule::create([
+                    'teaching_assignment_id' => $placement['teaching_assignment_id'] ?? null,
+                    'lecturer_id' => $placement['lecturer_id'],
+                    'course_class_id' => $placement['course_class_id'],
+                    'room_id' => $placement['room_id'],
+                    'timeslot_id' => $placement['timeslot_id'],
+                ]);
+            }
+            
+            $executionTime = microtime(true) - $startTime;
+            $result = [
+                'ok' => true,
+                'placements' => $solution,
+                'total_assignments' => count($this->assignments),
+                'placed' => count($solution),
+                'failed' => count($this->assignments) - count($solution),
+                'backtrack_count' => 0,
+                'execution_time' => round($executionTime, 2),
+                'method' => 'greedy',
+            ];
+            
+            // Tambahkan failed details jika ada
+            if (!empty($this->diagnosticInfo['failed_details'])) {
+                $result['failed_details'] = $this->diagnosticInfo['failed_details'];
+            }
+            
+            return $result;
+        }
         
         if (empty($this->assignments)) {
             return [
                 'ok' => false,
                 'message' => 'Tidak ada assignment untuk dijadwalkan',
+            ];
+        }
+        
+        // Validasi data yang diperlukan
+        if ($this->rooms->isEmpty()) {
+            return [
+                'ok' => false,
+                'message' => 'Tidak ada ruangan yang tersedia. Silakan tambahkan ruangan terlebih dahulu.',
+                'total_assignments' => count($this->assignments),
+            ];
+        }
+        
+        if ($this->timeslots->isEmpty()) {
+            return [
+                'ok' => false,
+                'message' => 'Tidak ada timeslot yang tersedia. Silakan pastikan timeslot sudah dikonfigurasi.',
+                'total_assignments' => count($this->assignments),
             ];
         }
 
@@ -68,26 +137,68 @@ class ConstraintScheduler
         // Reset state
         $this->resetState();
 
-        // Generate dengan backtracking
+        // Generate dengan backtracking (dengan timeout)
         $this->backtrackGenerate(0);
+        
+        // Cek timeout
+        if ((microtime(true) - $this->startTime) > $this->maxExecutionTime) {
+            \Log::info('Backtracking timeout, switching to greedy', [
+                'time' => microtime(true) - $this->startTime,
+                'backtrack_count' => $this->backtrackCount
+            ]);
+        }
 
         // Gunakan best solution yang ditemukan (jika ada)
         $solution = $this->bestSolution;
         
-        if (empty($solution)) {
+        // Jika backtracking tidak menghasilkan solusi atau timeout, gunakan greedy
+        if (empty($solution) || (microtime(true) - $startTime) > $this->maxExecutionTime) {
+            \Log::info('Using greedy algorithm', [
+                'backtrack_solution' => !empty($this->bestSolution),
+                'time_elapsed' => microtime(true) - $startTime
+            ]);
             // Jika backtracking gagal, gunakan greedy dengan repair
             $solution = $this->greedyGenerateWithRepair();
+        }
+        
+        // Jika masih kosong tapi ada partial solution dari backtracking, gunakan itu
+        if (empty($solution) && !empty($this->currentSolution) && count($this->currentSolution) > 0) {
+            // Gunakan partial solution jika minimal 50% berhasil
+            if (count($this->currentSolution) >= count($this->assignments) * 0.5) {
+                $solution = [];
+                foreach ($this->currentSolution as $sol) {
+                    $solution[] = [
+                        'teaching_assignment_id' => $sol['teaching_assignment_id'] ?? null,
+                        'lecturer_id' => $sol['lecturer_id'],
+                        'course_class_id' => $sol['course_class_id'],
+                        'room_id' => $sol['room_id'],
+                        'timeslot_id' => $sol['timeslot_id'],
+                    ];
+                }
+            }
         }
 
         if (empty($solution)) {
             $executionTime = microtime(true) - $startTime;
+            
+            // Analisis mengapa gagal
+            $analysis = $this->analyzeFailure();
+            
+            $message = 'Gagal membuat jadwal. Tidak ada solusi yang valid ditemukan.';
+            if (!empty($analysis)) {
+                $message .= ' ' . $analysis;
+            }
+            
             return [
                 'ok' => false,
-                'message' => 'Gagal membuat jadwal. Tidak ada solusi yang valid ditemukan.',
+                'message' => $message,
                 'total_assignments' => count($this->assignments),
                 'placed' => 0,
                 'failed' => count($this->assignments),
                 'execution_time' => round($executionTime, 2),
+                'diagnostic' => $this->diagnosticInfo,
+                'rooms_count' => $this->rooms->count(),
+                'timeslots_count' => $this->timeslots->count(),
             ];
         }
 
@@ -118,6 +229,11 @@ class ConstraintScheduler
         // Tambahkan diagnostic info jika ada
         if (!empty($this->diagnosticInfo)) {
             $result['diagnostic'] = $this->diagnosticInfo;
+            
+            // Tambahkan failed details jika ada
+            if (isset($this->diagnosticInfo['failed_details'])) {
+                $result['failed_details'] = $this->diagnosticInfo['failed_details'];
+            }
             
             // Analisis: berapa banyak kelas yang seharusnya dapat jadwal
             if (isset($this->diagnosticInfo['assignments_detail'])) {
@@ -158,8 +274,14 @@ class ConstraintScheduler
      */
     private function loadData($semesterType): void
     {
-        $this->rooms = Room::with('building')->get();
-        $this->timeslots = Timeslot::orderBy('day')->orderBy('start_time')->get();
+        // Optimasi: hanya load kolom yang diperlukan
+        $this->rooms = Room::with('building:id,code,name')
+            ->select('id', 'building_id', 'code', 'capacity')
+            ->get();
+        $this->timeslots = Timeslot::select('id', 'day', 'start_time', 'end_time')
+            ->orderBy('day')
+            ->orderBy('start_time')
+            ->get();
 
         // Load TeachingAssignments (prioritas utama)
         $teachingAssignmentsQuery = TeachingAssignment::with([
@@ -359,16 +481,30 @@ class ConstraintScheduler
         }
 
         // Sort candidates berdasarkan score (best first)
+        // Optimasi: hanya sort jika ada banyak candidate
+        if (count($candidates) > 1) {
         usort($candidates, function($a, $b) {
             return $a['score'] <=> $b['score'];
         });
+        }
+
+        // Cek timeout
+        if ((microtime(true) - $this->startTime) > $this->maxExecutionTime) {
+            return; // Stop jika timeout
+        }
 
         // Coba setiap candidate (batasi untuk efisiensi)
         $tried = 0;
-        $maxCandidates = min(20, count($candidates)); // Coba maksimal 20 candidate terbaik
+        // Kurangi maxCandidates untuk performa lebih cepat
+        $maxCandidates = min(5, count($candidates)); // Coba maksimal 5 candidate terbaik (dikurangi dari 10)
         
         foreach ($candidates as $candidate) {
             if ($tried >= $maxCandidates) break;
+            
+            // Cek timeout lagi
+            if ((microtime(true) - $this->startTime) > $this->maxExecutionTime) {
+                return;
+            }
             
             // Apply placement
             $this->applyPlacement($assignment, $candidate);
@@ -387,6 +523,14 @@ class ConstraintScheduler
             if (!empty($this->bestSolution) && count($this->bestSolution) === count($this->assignments)) {
                 break;
             }
+            
+            // Early exit jika sudah dapat solusi yang cukup baik (80%+)
+            if (!empty($this->bestSolution) && count($this->bestSolution) >= (int)(count($this->assignments) * 0.8)) {
+                // Jika sudah 80% dan sudah coba cukup banyak, stop
+                if ($this->backtrackCount > 1000) {
+                    break;
+                }
+            }
         }
         
         // Juga coba skip assignment ini (untuk partial solution)
@@ -402,11 +546,19 @@ class ConstraintScheduler
     {
         $candidates = [];
         
+        // Optimasi: filter timeslots dan rooms yang mungkin valid terlebih dahulu
         $sortedTimeslots = $this->sortTimeslotsByPriority($this->timeslots, $assignment);
         $sortedRooms = $this->sortRoomsByPriority($this->rooms, $assignment);
         
-        foreach ($sortedTimeslots as $timeslot) {
-            foreach ($sortedRooms as $room) {
+        // Batasi jumlah timeslot dan room yang dicek untuk performa
+        $maxTimeslots = min(15, $sortedTimeslots->count()); // Dikurangi dari 20
+        $maxRooms = min(10, $sortedRooms->count()); // Dikurangi dari 15
+        
+        $timeslotSlice = $sortedTimeslots->take($maxTimeslots);
+        $roomSlice = $sortedRooms->take($maxRooms);
+        
+        foreach ($timeslotSlice as $timeslot) {
+            foreach ($roomSlice as $room) {
                 if ($this->canPlace($assignment, $room, $timeslot)) {
                     $score = $this->calculatePlacementScore($assignment, $room, $timeslot);
                     $candidates[] = [
@@ -419,6 +571,11 @@ class ConstraintScheduler
                         'timeslot' => $timeslot,
                         'score' => $score,
                     ];
+                    
+                    // Early exit jika sudah dapat cukup candidate
+                    if (count($candidates) >= 20) { // Dikurangi dari 50
+                        break 2;
+                    }
                 }
             }
         }
@@ -506,12 +663,9 @@ class ConstraintScheduler
             return false;
         }
 
-        // 12. Tingkat 1 tidak boleh Sabtu
-        if ($assignment->courseClass && $assignment->courseClass->studentClass) {
-            if ($assignment->courseClass->studentClass->level == 1 && $timeslot->day === 'Sat') {
-                return false;
-            }
-        }
+        // 12. Tingkat 1 tidak disarankan Sabtu (soft constraint - bisa diabaikan jika perlu)
+        // Diubah menjadi soft constraint untuk memungkinkan lebih banyak solusi
+        // Akan diberi penalty score tinggi di calculatePlacementScore
 
         // 13. Gedung gap requirements
         if (!$this->hasRequiredGap($this->lecturerSchedule[$lecturerId][$day] ?? [], $timeslot, $room)) {
@@ -641,15 +795,38 @@ class ConstraintScheduler
         if ($assignment->courseClass && $assignment->courseClass->studentClass) {
             $level = $assignment->courseClass->studentClass->level;
             $buildingCode = $room->building->code;
+            $roomCode = $room->code;
             
+            // GKU prioritas untuk tingkat 1
             if ($buildingCode === 'GKU' && $level === 1) {
-                $score -= 10; // Good match
-            } elseif ($buildingCode === 'TULT' && in_array($level, [2, 3])) {
-                $score -= 5;
-            } elseif ($buildingCode === 'B' && $level === 4) {
-                $score -= 5;
+                $score -= 15; // Good match
+                // Bonus untuk lantai 8-9 jika kelas internasional
+                $floor = $this->getRoomFloor($roomCode);
+                $isInternational = $this->isInternationalClass($assignment->courseClass->studentClass->name ?? '');
+                if ($isInternational && in_array($floor, [8, 9])) {
+                    $score -= 10; // Extra bonus
+                }
+            } 
+            // TULT lantai 9 dan 15 prioritas untuk tingkat 2 & 3
+            elseif ($buildingCode === 'TULT' && in_array($level, [2, 3])) {
+                $floor = $this->getRoomFloor($roomCode);
+                if (in_array($floor, [9, 15])) {
+                    $score -= 10; // Good match untuk lantai 9 dan 15
             } else {
-                $score += 5; // Less preferred
+                    $score -= 3; // Masih prefer TULT tapi kurang optimal
+                }
+            } 
+            // Gedung B prioritas untuk tingkat 4
+            elseif (($buildingCode === 'B' || $buildingCode === 'GB') && $level === 4) {
+                $score -= 10; // Good match
+            } 
+            else {
+                $score += 10; // Less preferred - penalty
+            }
+            
+            // Penalty untuk tingkat 1 di Sabtu (soft constraint)
+            if ($level === 1 && $timeslot->day === 'Sat') {
+                $score += 20; // High penalty tapi tidak block
             }
         }
         
@@ -746,17 +923,21 @@ class ConstraintScheduler
         $this->resetState();
         $result = [];
         $failed = [];
+        $failedDetails = [];
 
         foreach ($this->assignments as $assignment) {
+            // Cek timeout
+            if ((microtime(true) - $this->startTime) > $this->maxExecutionTime) {
+                \Log::info('Greedy timeout', ['placed' => count($result), 'total' => count($this->assignments)]);
+                break;
+            }
+            
             $placed = false;
             $candidates = $this->getValidCandidates($assignment, 0);
             
             if (!empty($candidates)) {
-                // Pilih candidate terbaik
-                usort($candidates, function($a, $b) {
-                    return $a['score'] <=> $b['score'];
-                });
-                
+                // Pilih candidate terbaik (sudah sorted dari getValidCandidates)
+                // Tidak perlu usort lagi untuk performa
                 $best = $candidates[0];
                 $this->applyPlacement($assignment, $best);
                 $result[] = $best;
@@ -764,15 +945,184 @@ class ConstraintScheduler
             }
 
             if (!$placed) {
+                // Analisis mengapa gagal
+                $reason = $this->analyzeWhyFailed($assignment);
+                $failedDetails[] = [
+                    'lecturer' => $assignment->lecturer->name ?? 'Unknown',
+                    'course' => $assignment->course->name ?? 'Unknown',
+                    'course_class' => $assignment->courseClass->class_code ?? 'Unknown',
+                    'class_name' => $assignment->courseClass->studentClass->name ?? 'Unknown',
+                    'reason' => $reason,
+                ];
                 $failed[] = [
-                    'lecturer' => $assignment->lecturer->name,
+                    'lecturer' => $assignment->lecturer->name ?? 'Unknown',
                     'course' => $assignment->course->name ?? 'Unknown',
                     'course_class' => $assignment->courseClass->class_code ?? 'Unknown',
                 ];
             }
         }
 
+        // Simpan failed details untuk diagnostic
+        $this->diagnosticInfo['failed_details'] = $failedDetails;
+        
+        // Jika berhasil menempatkan minimal 50%, return hasil
+        if (count($result) >= count($this->assignments) * 0.5) {
         return $result;
+        }
+
+        return []; // Return empty jika terlalu banyak yang gagal
+    }
+    
+    /**
+     * Analisis mengapa assignment gagal ditempatkan
+     */
+    private function analyzeWhyFailed($assignment): string
+    {
+        $reasons = [];
+        $lecturer = $assignment->lecturer;
+        $lecturerId = $lecturer->id;
+        
+        // Cek constraint dosen
+        if ($lecturer->type === 'struktural') {
+            $position = $this->getStructuralPosition($lecturer);
+            if ($position === 'dekan') {
+                $reasons[] = 'Dekan (hanya Selasa kosong)';
+            } elseif ($position === 'wadek') {
+                $reasons[] = 'Wakil Dekan (hanya Selasa kosong)';
+            } else {
+                $reasons[] = 'Dosen struktural (Senin 13:30-16:30 & Rabu full day kosong)';
+            }
+        }
+        
+        if ($lecturer->type === 'tidak_tetap') {
+            $reasons[] = 'Dosen luar biasa (hanya Kamis-Jumat-Sabtu)';
+        }
+        
+        if ($lecturer->type === 'biasa') {
+            $reasons[] = 'Dosen tetap (Jumat pagi kosong)';
+        }
+        
+        // Cek SKS limit
+        $currentSks = $this->lecturerSks[$lecturerId] ?? 0;
+        $maxSks = $this->getMaxSks($lecturer);
+        if ($currentSks >= $maxSks) {
+            $reasons[] = "SKS limit tercapai ({$currentSks}/{$maxSks})";
+        }
+        
+        // Cek daily load
+        $dailyCounts = $this->lecturerDailyClasses[$lecturerId] ?? [];
+        $maxDaily = 3;
+        $fullDays = [];
+        foreach ($dailyCounts as $day => $count) {
+            if ($count >= $maxDaily) {
+                $fullDays[] = $day;
+            }
+        }
+        if (!empty($fullDays)) {
+            $reasons[] = 'Hari penuh: ' . implode(', ', $fullDays);
+        }
+        
+        // Cek kelas
+        if ($assignment->courseClass && $assignment->courseClass->studentClass) {
+            $classId = $assignment->courseClass->studentClass->id;
+            $classLevel = $assignment->courseClass->studentClass->level;
+            
+            if ($classLevel == 1) {
+                $reasons[] = 'Tingkat 1 (tidak disarankan Sabtu)';
+            }
+            
+            $classDailyCounts = $this->classDailyClasses[$classId] ?? [];
+            $classFullDays = [];
+            foreach ($classDailyCounts as $day => $count) {
+                if ($count >= 3) {
+                    $classFullDays[] = $day;
+                }
+            }
+            if (!empty($classFullDays)) {
+                $reasons[] = 'Kelas hari penuh: ' . implode(', ', $classFullDays);
+            }
+        }
+        
+        // Cek ruangan dan timeslot
+        $availableSlots = $this->timeslots->count() * $this->rooms->count();
+        if ($availableSlots < count($this->assignments)) {
+            $reasons[] = "Tidak cukup slot (tersedia: {$availableSlots}, diperlukan: " . count($this->assignments) . ")";
+        }
+        
+        if (empty($reasons)) {
+            return 'Tidak ada slot yang valid (konflik dengan assignment lain)';
+        }
+        
+        return implode('; ', $reasons);
+    }
+    
+    /**
+     * Analisis mengapa generate gagal
+     */
+    private function analyzeFailure(): string
+    {
+        $issues = [];
+        
+        // Cek apakah ada cukup ruangan
+        $totalSlots = $this->timeslots->count() * $this->rooms->count();
+        $requiredSlots = count($this->assignments);
+        
+        if ($totalSlots < $requiredSlots) {
+            $issues[] = "Tidak cukup slot waktu-ruangan (tersedia: {$totalSlots}, diperlukan: {$requiredSlots}). Saran: Tambah ruangan atau timeslot.";
+        }
+        
+        // Cek apakah ada dosen dengan constraint terlalu ketat
+        $structuralCount = 0;
+        $lbCount = 0;
+        foreach ($this->assignments as $assignment) {
+            if ($assignment->lecturer->type === 'struktural') {
+                $structuralCount++;
+            }
+            if ($assignment->lecturer->type === 'tidak_tetap') {
+                $lbCount++;
+            }
+        }
+        
+        if ($structuralCount > 0 && $structuralCount > count($this->assignments) * 0.3) {
+            $issues[] = "Terlalu banyak dosen struktural ({$structuralCount}) yang memiliki constraint lebih ketat. Saran: Kurangi beban mengajar dosen struktural.";
+        }
+        
+        if ($lbCount > 0 && $lbCount > count($this->assignments) * 0.4) {
+            $issues[] = "Terlalu banyak dosen luar biasa ({$lbCount}) yang hanya bisa Kamis-Jumat-Sabtu. Saran: Pastikan ada cukup timeslot di hari tersebut.";
+        }
+        
+        // Cek apakah ada cukup timeslot per hari
+        $timeslotsPerDay = $this->timeslots->groupBy('day')->map->count();
+        $minTimeslotsPerDay = $timeslotsPerDay->min();
+        $thuFriSatCount = 0;
+        if (isset($timeslotsPerDay['Thu'])) $thuFriSatCount += $timeslotsPerDay['Thu'];
+        if (isset($timeslotsPerDay['Fri'])) $thuFriSatCount += $timeslotsPerDay['Fri'];
+        if (isset($timeslotsPerDay['Sat'])) $thuFriSatCount += $timeslotsPerDay['Sat'];
+        
+        if ($minTimeslotsPerDay < 4) {
+            $issues[] = "Beberapa hari memiliki terlalu sedikit timeslot (minimal: {$minTimeslotsPerDay}). Saran: Tambah timeslot per hari.";
+        }
+        
+        if ($lbCount > 0 && $thuFriSatCount < 10) {
+            $issues[] = "Dosen luar biasa membutuhkan timeslot di Kamis-Jumat-Sabtu, tapi hanya ada {$thuFriSatCount} timeslot. Saran: Tambah timeslot di hari tersebut.";
+        }
+        
+        // Cek distribusi assignment per dosen
+        $assignmentsPerLecturer = [];
+        foreach ($this->assignments as $assignment) {
+            $lecturerId = $assignment->lecturer_id;
+            $assignmentsPerLecturer[$lecturerId] = ($assignmentsPerLecturer[$lecturerId] ?? 0) + 1;
+        }
+        $maxAssignments = max($assignmentsPerLecturer);
+        if ($maxAssignments > 10) {
+            $issues[] = "Beberapa dosen memiliki terlalu banyak assignment (maksimal: {$maxAssignments}). Saran: Sebar beban mengajar lebih merata.";
+        }
+        
+        if (empty($issues)) {
+            return "Kemungkinan constraint terlalu ketat atau ada konflik yang tidak dapat diselesaikan. Saran: Tambah ruangan/timeslot atau relaksasi constraint.";
+        }
+        
+        return implode(' ', $issues);
     }
 
     // Helper methods untuk constraint checking
@@ -961,19 +1311,71 @@ class ConstraintScheduler
             if ($courseClass && $courseClass->studentClass) {
                 $level = (int) $courseClass->studentClass->level;
                 $code = $room->building->code;
+                $roomCode = $room->code;
 
+                // GKU prioritas untuk tingkat 1; lantai 8-9 khusus kelas internasional
                 if ($code === 'GKU' && $level === 1) {
-                    $priority -= 15;
+                    $priority -= 20; // Prioritas tinggi
+                    // Cek lantai untuk kelas internasional
+                    $floor = $this->getRoomFloor($roomCode);
+                    $isInternational = $this->isInternationalClass($courseClass->studentClass->name ?? '');
+                    if ($isInternational && in_array($floor, [8, 9])) {
+                        $priority -= 10; // Bonus untuk lantai 8-9 jika kelas internasional
+                    }
                 }
+                
+                // TULT lantai 9 dan 15 prioritas untuk tingkat 2 & 3
                 if ($code === 'TULT' && in_array($level, [2, 3])) {
-                    $priority -= 10;
+                    $floor = $this->getRoomFloor($roomCode);
+                    if (in_array($floor, [9, 15])) {
+                        $priority -= 15; // Prioritas tinggi untuk lantai 9 dan 15
+                    } else {
+                        $priority -= 5; // Masih prefer TULT tapi prioritas lebih rendah
+                    }
                 }
-                if ($code === 'B' && $level === 4) {
-                    $priority -= 10;
+                
+                // Gedung B/Cacuk prioritas untuk tingkat 4
+                if (($code === 'B' || $code === 'GB') && $level === 4) {
+                    $priority -= 15; // Prioritas tinggi
+                }
+                
+                // Penalty untuk gedung yang tidak sesuai prioritas
+                if ($code === 'GKU' && $level !== 1) {
+                    $priority += 10;
+                }
+                if ($code === 'TULT' && !in_array($level, [2, 3])) {
+                    $priority += 5;
+                }
+                if (($code === 'B' || $code === 'GB') && $level !== 4) {
+                    $priority += 5;
                 }
             }
 
             return $priority;
         });
+    }
+    
+    /**
+     * Get room floor from room code
+     */
+    private function getRoomFloor(string $code): int
+    {
+        // Extract floor number from room code (e.g., R901 -> 9, R1501 -> 15)
+        preg_match('/R(\d{1,2})\d*/', $code, $matches);
+        if (!empty($matches[1])) {
+            return (int) $matches[1];
+        }
+        return 0;
+    }
+    
+    /**
+     * Check if class is international
+     */
+    private function isInternationalClass(string $className): bool
+    {
+        $lower = strtolower($className);
+        return str_contains($lower, 'int') || 
+               str_contains($lower, 'international') ||
+               str_contains($lower, 'internasional');
     }
 }

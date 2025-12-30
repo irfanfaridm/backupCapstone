@@ -8,32 +8,56 @@ class StudentClass extends Model
 {
     protected $table = 'classes';
     
-    protected $fillable = ['name', 'level', 'description'];
+    protected $fillable = ['prodi', 'angkatan', 'tipe_kelas', 'jumlah_aktif', 'jumlah_cuti'];
 
     /**
-     * Get the semester range for this class level
+     * Get the total students (jumlah aktif + jumlah cuti)
      */
-    public function getSemesterRangeAttribute()
+    public function getTotalMahasiswaAttribute()
     {
-        switch ($this->level) {
-            case 1:
-                return 'Semester 1-2';
-            case 2:
-                return 'Semester 3-4';
-            case 3:
-                return 'Semester 5-6';
-            case 4:
-                return 'Semester 7-8';
-            default:
-                return 'Unknown';
-        }
+        return ($this->jumlah_aktif ?? 0) + ($this->jumlah_cuti ?? 0);
     }
 
     /**
-     * Get the level name
+     * Get the class type name
      */
-    public function getLevelNameAttribute()
+    public function getTipeKelasNameAttribute()
     {
-        return "Tingkat {$this->level}";
+        $types = [
+            'REG' => 'Regular',
+            'INT' => 'International',
+            'EKSTENSI' => 'Extension'
+        ];
+        return $types[$this->tipe_kelas] ?? $this->tipe_kelas;
+    }
+
+    /**
+     * Get the class name (generated from prodi + angkatan + tipe_kelas)
+     */
+    public function getNameAttribute()
+    {
+        if (!$this->prodi) {
+            return null;
+        }
+        return "{$this->prodi} - {$this->angkatan} - {$this->tipe_kelas}";
+    }
+
+    /**
+     * Get level (deprecated - kept for backward compatibility)
+     * Returns null as level is no longer stored, derived from angkatan if needed
+     */
+    public function getLevelAttribute()
+    {
+        // Level is deprecated in new structure
+        // If needed, can be calculated from angkatan and current year
+        return null;
+    }
+
+    /**
+     * Get the course classes for this student class
+     */
+    public function courseClasses()
+    {
+        return $this->hasMany(CourseClass::class, 'class_id');
     }
 }

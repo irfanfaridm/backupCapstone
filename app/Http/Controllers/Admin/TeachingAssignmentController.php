@@ -7,26 +7,29 @@ use App\Models\Models\TeachingAssignment;
 use App\Models\Models\Lecturer;
 use App\Models\Models\CourseClass;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class TeachingAssignmentController extends Controller
 {
     public function index()
     {
-        $assignments = TeachingAssignment::with(['lecturer', 'courseClass.course', 'courseClass.studentClass'])
-            ->orderByDesc('id')
+        $assignments = TeachingAssignment::with([
+            'lecturer:id,name,kode_dosen',
+            'courseClass:id,course_id,class_id,class_code',
+            'courseClass.course:id,name,code',
+            'courseClass.studentClass:id,name,level'
+        ])->orderByDesc('id')
             ->paginate(15);
         
-        // Hitung berapa banyak penugasan yang bisa di-generate
-        $lecturers = Lecturer::with('courses')->get();
-        $courseClasses = CourseClass::with('course')->get();
-        $potentialAssignments = 0;
-        
-        foreach ($lecturers as $lecturer) {
-            foreach ($lecturer->courses as $course) {
-                $matchingClasses = $courseClasses->where('course_id', $course->id);
-                $potentialAssignments += $matchingClasses->count();
-            }
-        }
+        // Hitung berapa banyak penugasan yang bisa di-generate (optimasi dengan query langsung)
+        $potentialAssignments = \DB::table('course_lecturer')
+            ->join('course_classes', 'course_lecturer.course_id', '=', 'course_classes.course_id')
+            ->leftJoin('teaching_assignments', function($join) {
+                $join->on('course_lecturer.lecturer_id', '=', 'teaching_assignments.lecturer_id')
+                     ->on('course_classes.id', '=', 'teaching_assignments.course_class_id');
+            })
+            ->whereNull('teaching_assignments.id')
+            ->count();
         
         return view('admin.teaching-assignments.index', compact('assignments', 'potentialAssignments'));
     }
@@ -68,8 +71,11 @@ class TeachingAssignmentController extends Controller
 
     public function create()
     {
-        $lecturers = Lecturer::orderBy('name')->get();
-        $courseClasses = CourseClass::with(['course', 'studentClass'])
+        $lecturers = Lecturer::select('id', 'name', 'kode_dosen')->orderBy('name')->get();
+        $courseClasses = CourseClass::with([
+            'course:id,name,code',
+            'studentClass:id,name,level'
+        ])->select('id', 'course_id', 'class_id', 'class_code')
             ->orderBy('course_id')
             ->get();
         return view('admin.teaching-assignments.create', compact('lecturers', 'courseClasses'));
@@ -99,8 +105,11 @@ class TeachingAssignmentController extends Controller
 
     public function edit(TeachingAssignment $teachingAssignment)
     {
-        $lecturers = Lecturer::orderBy('name')->get();
-        $courseClasses = CourseClass::with(['course', 'studentClass'])
+        $lecturers = Lecturer::select('id', 'name', 'kode_dosen')->orderBy('name')->get();
+        $courseClasses = CourseClass::with([
+            'course:id,name,code',
+            'studentClass:id,name,level'
+        ])->select('id', 'course_id', 'class_id', 'class_code')
             ->orderBy('course_id')
             ->get();
         return view('admin.teaching-assignments.edit', compact('teachingAssignment', 'lecturers', 'courseClasses'));

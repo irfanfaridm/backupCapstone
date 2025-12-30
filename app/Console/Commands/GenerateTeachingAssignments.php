@@ -104,7 +104,8 @@ class GenerateTeachingAssignments extends Command
                     'hours_per_week' => $course->sks,
                 ]);
                 $created++;
-                $this->info("✅ {$lecturer->name} → {$course->name} - {$courseClass->studentClass->name ?? $courseClass->class_code}");
+                $studentClassName = $courseClass->studentClass->name ?? $courseClass->class_code;
+                $this->info("✅ {$lecturer->name} → {$course->name} - {$studentClassName}");
             } else {
                 $skipped++;
             }
@@ -138,8 +139,9 @@ class GenerateTeachingAssignments extends Command
             $this->info("Dosen yang tersedia:");
             $options = [];
             foreach ($lecturers as $idx => $lecturer) {
-                $options[$idx + 1] = $lecturer->id;
-                $this->info("  [{$idx + 1}] {$lecturer->name}");
+                $lecturerIndex = $idx + 1;
+                $options[$lecturerIndex] = $lecturer->id;
+                $this->info("  [{$lecturerIndex}] {$lecturer->name}");
             }
             $this->info("  [0] Skip");
 
@@ -178,4 +180,3 @@ class GenerateTeachingAssignments extends Command
         $this->info("\n✅ Berhasil membuat {$created} TeachingAssignment");
     }
 }
-

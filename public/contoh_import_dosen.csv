@@ -1,0 +1,15 @@
+kode_dosen,nama,jenis,max_sks,max_courses_per_day,mata_kuliah
+DSN001,Dr. Ahmad Setiawan,biasa,12,3,IF101,IF102
+DSN002,Prof. Budi Santoso,struktural,9,2,IF201,IF202
+DSN003,Dra. Siti Nurhaliza,biasa,12,3,IF301
+DSN004,Dr. Muhammad Rizki,tidak_tetap,18,3,IF102,IF201
+DSN005,Ir. Surya Wijaya,biasa,12,3,IF301,IF302
+DSN006,Dr. Lestari Dewi,biasa,12,3,IF101,IF201,IF301
+DSN007,Prof. Dr. Dekan Fakultas,struktural,6,2,IF401
+DSN008,Dra. Wakil Dekan,struktural,6,2,IF402
+DSN009,Dr. Kaprodi SI,struktural,9,3,IF201,IF301
+DSN010,Dra. Sekprodi SI,struktural,9,3,IF202,IF302
+
+
+
+

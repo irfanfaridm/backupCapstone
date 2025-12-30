@@ -2,28 +2,38 @@
 @section('title','Tambah Kelas')
 @section('content')
     <div class="title">Tambah Kelas</div>
+    @if(session('error'))<div class="muted" style="color:red;padding:8px;background:#ffe6e6;border-radius:4px;margin-bottom:12px;">{{ session('error') }}</div>@endif
     <form class="form" method="POST" action="{{ route('admin.classes.store') }}">
         @csrf
         <div class="field">
-            <label class="label">Nama Kelas</label>
-            <input class="input" name="name" value="{{ old('name') }}" placeholder="Contoh: Kelas A, Kelas B" required>
-            @error('name')<div class="error">{{ $message }}</div>@enderror
+            <label class="label">PRODI (Program Study)</label>
+            <input class="input" name="prodi" value="{{ old('prodi') }}" placeholder="Contoh: S1 SISTEM INFORMASI" required>
+            @error('prodi')<div class="error">{{ $message }}</div>@enderror
         </div>
         <div class="field">
-            <label class="label">Tingkat</label>
-            <select class="input" name="level" required>
-                <option value="">Pilih Tingkat</option>
-                <option value="1" {{ old('level') == '1' ? 'selected' : '' }}>Tingkat 1 (Semester 1-2)</option>
-                <option value="2" {{ old('level') == '2' ? 'selected' : '' }}>Tingkat 2 (Semester 3-4)</option>
-                <option value="3" {{ old('level') == '3' ? 'selected' : '' }}>Tingkat 3 (Semester 5-6)</option>
-                <option value="4" {{ old('level') == '4' ? 'selected' : '' }}>Tingkat 4 (Semester 7-8)</option>
+            <label class="label">Angkatan (Tahun Masuk)</label>
+            <input class="input" type="number" name="angkatan" value="{{ old('angkatan') }}" placeholder="Contoh: 2020" min="2000" max="2100" required>
+            @error('angkatan')<div class="error">{{ $message }}</div>@enderror
+        </div>
+        <div class="field">
+            <label class="label">Tipe Kelas</label>
+            <select class="input" name="tipe_kelas" required>
+                <option value="">Pilih Tipe Kelas</option>
+                <option value="REG" {{ old('tipe_kelas') == 'REG' ? 'selected' : '' }}>Regular (REG)</option>
+                <option value="INT" {{ old('tipe_kelas') == 'INT' ? 'selected' : '' }}>International (INT)</option>
+                <option value="EKSTENSI" {{ old('tipe_kelas') == 'EKSTENSI' ? 'selected' : '' }}>Extension (EKSTENSI)</option>
             </select>
-            @error('level')<div class="error">{{ $message }}</div>@enderror
+            @error('tipe_kelas')<div class="error">{{ $message }}</div>@enderror
         </div>
         <div class="field">
-            <label class="label">Deskripsi (Opsional)</label>
-            <textarea class="input" name="description" rows="3" placeholder="Deskripsi kelas...">{{ old('description') }}</textarea>
-            @error('description')<div class="error">{{ $message }}</div>@enderror
+            <label class="label">Jumlah Aktif</label>
+            <input class="input" type="number" name="jumlah_aktif" value="{{ old('jumlah_aktif', 0) }}" placeholder="0" min="0" required>
+            @error('jumlah_aktif')<div class="error">{{ $message }}</div>@enderror
+        </div>
+        <div class="field">
+            <label class="label">Jumlah Cuti</label>
+            <input class="input" type="number" name="jumlah_cuti" value="{{ old('jumlah_cuti', 0) }}" placeholder="0" min="0" required>
+            @error('jumlah_cuti')<div class="error">{{ $message }}</div>@enderror
         </div>
         <div class="form-actions">
             <button class="btn" type="submit">Simpan</button>

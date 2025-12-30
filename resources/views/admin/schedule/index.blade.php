@@ -19,6 +19,27 @@
         </div>
     @endif
     
+    @if(isset($timeslotsCount) && $timeslotsCount == 0)
+        <div class="card" style="margin-bottom:16px; background:rgba(239,68,68,.1); border:1px solid rgba(239,68,68,.3);">
+            <div style="display:flex; align-items:center; gap:12px;">
+                <div style="font-size:20px;">❌</div>
+                <div style="flex:1;">
+                    <div style="font-weight:600; margin-bottom:4px; color:rgba(239,68,68,1);">Tidak ada Timeslot yang tersedia!</div>
+                    <div class="muted" style="margin-bottom:12px;">
+                        Sistem membutuhkan timeslot untuk membuat jadwal. Saat ini tidak ada timeslot yang dikonfigurasi.
+                        <br><br><strong>Solusi:</strong> Klik tombol di bawah untuk membuat timeslot default (Senin-Jumat, 5 slot/hari).
+                    </div>
+                    <form method="POST" action="{{ route('admin.schedule.create-timeslots') }}" style="display:inline-block;">
+                        @csrf
+                        <button type="submit" class="btn" style="background:rgba(59,130,246,1);">
+                            🕐 Buat Timeslot Default
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    @endif
+    
     @if(isset($teachingAssignments) && $teachingAssignments->count() < 5)
         <div class="card" style="margin-bottom:16px; background:rgba(251,191,36,.1); border:1px solid rgba(251,191,36,.3);">
             <div style="display:flex; align-items:center; gap:12px;">
@@ -92,6 +113,8 @@
                             <div style="font-size:13px;">
                                 <strong>Kemungkinan penyebab:</strong>
                                 <ul style="margin:4px 0; padding-left:20px;">
+                                    <li>Dosen sudah mencapai SKS limit</li>
+                                    <li>Terlalu banyak kombinasi Course × Class</li>
                                     <li>Constraint terlalu ketat (dosen, kelas, gedung, waktu)</li>
                                     <li>Tidak cukup ruangan/timeslot yang tersedia</li>
                                     <li>Banyak konflik waktu yang tidak bisa diselesaikan</li>
@@ -104,11 +127,19 @@
                 @if(isset($r['failed_details']) && count($r['failed_details']) > 0)
                     <details style="margin-top:8px;">
                         <summary style="cursor:pointer; color:rgba(251,191,36,1); font-weight:600;">⚠️ Lihat detail yang gagal ({{ count($r['failed_details']) }})</summary>
-                        <div style="margin-top:8px; padding:12px; background:rgba(0,0,0,.3); border-radius:8px; max-height:200px; overflow-y:auto;">
+                        <div style="margin-top:8px; padding:12px; background:rgba(0,0,0,.3); border-radius:8px; max-height:300px; overflow-y:auto;">
                             @foreach($r['failed_details'] as $fail)
-                                <div style="font-size:13px; margin:6px 0; padding:6px; background:rgba(239,68,68,.1); border-radius:4px;">
-                                    • <strong>{{ $fail['lecturer'] }}</strong> - {{ $fail['course'] }} 
-                                    @if(isset($fail['course_class'])) ({{ $fail['course_class'] }}) @endif
+                                <div style="font-size:13px; margin:8px 0; padding:10px; background:rgba(239,68,68,.1); border-radius:4px; border-left:3px solid rgba(239,68,68,.5);">
+                                    <div style="font-weight:600; margin-bottom:4px;">
+                                        • <strong>{{ $fail['lecturer'] ?? 'Unknown' }}</strong> - {{ $fail['course'] ?? 'Unknown' }}
+                                        @if(isset($fail['course_class'])) <span style="color:rgba(148,163,184,1);">({{ $fail['course_class'] }})</span> @endif
+                                        @if(isset($fail['class_name'])) <span style="color:rgba(148,163,184,1);">- {{ $fail['class_name'] }}</span> @endif
+                                    </div>
+                                    @if(isset($fail['reason']))
+                                        <div style="font-size:12px; color:rgba(251,191,36,1); margin-top:4px; padding-left:16px;">
+                                            Alasan: {{ $fail['reason'] }}
+                                        </div>
+                                    @endif
                                 </div>
                             @endforeach
                         </div>
@@ -144,8 +175,16 @@
     @endif
 
     @php(
-        $items = \App\Models\Models\Schedule::with(['lecturer','courseClass.course','courseClass.studentClass','room.building','timeslot'])
-            ->orderByDesc('id')->limit(100)->get()
+        $items = \App\Models\Models\Schedule::with([
+            'lecturer:id,name,kode_dosen',
+            'courseClass:id,course_id,class_id,class_code',
+            'courseClass.course:id,name,code',
+            'courseClass.studentClass:id,name,level',
+            'room:id,building_id,code,capacity',
+            'room.building:id,code,name',
+            'timeslot:id,day,start_time,end_time'
+        ])->select('id', 'lecturer_id', 'course_class_id', 'room_id', 'timeslot_id')
+            ->orderByDesc('id')->limit(50)->get()
     )
     <div class="card" style="margin-top:12px;">
         <div class="title">Jadwal Terbaru</div>

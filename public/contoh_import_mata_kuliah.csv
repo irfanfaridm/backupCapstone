@@ -1,0 +1,20 @@
+kode,nama,sks,semester,koordinator_kode
+IF101,Pemrograman Dasar,3,1,DSN001
+IF102,Struktur Data,3,2,DSN001
+IF201,Basis Data,3,3,DSN002
+IF202,Pemrograman Web,3,4,DSN002
+IF301,Sistem Operasi,3,5,DSN003
+IF302,Jaringan Komputer,3,6,DSN003
+IF401,Proyek Akhir,6,7,DSN007
+IF402,Skripsi,6,8,DSN008
+IF103,Algoritma dan Struktur Data,3,1,DSN011
+IF104,Matematika Diskrit,3,1,DSN012
+IF203,Basis Data Lanjut,3,3,DSN002
+IF204,Pemrograman Berorientasi Objek,3,4,DSN013
+IF303,Keamanan Sistem,3,5,DSN014
+IF304,Manajemen Proyek TI,3,6,DSN015
+
+
+
+
+
